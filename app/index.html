@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>Lite Stream</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- LOGIN -->
+<section id="login" class="screen">
+  <div class="card">
+    <i class="logo"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></i>
+    <h1>Lite <span>Stream</span></h1>
+    <div class="sub">Inicia sesión con tu cuenta</div>
+    <label>Servidor<input id="f-server" type="text" placeholder="http://servidor.com:8080"></label>
+    <label>Usuario<input id="f-user" type="text" autocapitalize="off"></label>
+    <label>Contraseña<input id="f-pass" type="password"></label>
+    <button id="f-go" class="btn">Entrar</button>
+    <p id="f-msg" class="msg"></p>
+  </div>
+</section>
+
+<!-- BROWSER -->
+<section id="main" class="screen hidden">
+  <header id="top"><div id="brand"><i class="logo sm"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></i>Lite&nbsp;<em>Stream</em></div><nav id="tabs"></nav><input id="q" type="text" placeholder="Buscar" autocomplete="off"></header>
+  <div id="body">
+    <div id="cats" class="vlist"></div>
+    <div id="items" class="vlist"></div>
+    <aside id="info"><div id="tile"></div><h2 id="i-title"></h2><div id="i-chips"><span id="i-kind"></span><span id="i-sub"></span></div><div id="i-epg"></div></aside>
+  </div>
+  <div id="status"></div>
+</section>
+
+<!-- PLAYER -->
+<section id="player" class="screen hidden">
+  <video id="video" autoplay></video>
+  <div id="spin" class="hidden"></div>
+  <div id="toast" class="hidden"></div>
+  <div id="osd" class="hidden">
+    <div id="osd-top">
+      <div id="osd-info"><div id="osd-title"></div><div id="osd-sub"></div></div>
+      <div id="osd-badges"><span id="osd-q"></span><span id="osd-clock"></span></div>
+    </div>
+    <div id="bigplay" class="hidden"></div>
+    <div id="osd-bot">
+      <div id="tl"><span id="t-cur">0:00</span><div id="bar"><div id="bar-fill"></div><div id="bar-knob"></div></div><span id="t-end">0:00</span></div>
+      <div id="ctrls"><div id="cl"></div><div id="cc"></div><div id="cr"></div></div>
+    </div>
+  </div>
+</section>
+
+<script src="app.js"></script>
+</body>
+</html>
