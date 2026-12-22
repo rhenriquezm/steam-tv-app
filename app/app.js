@@ -886,7 +886,7 @@
   window.addEventListener('load', function () {
     cats = new VList($('cats')); items = new VList($('items')); fit();
     q = $('q'); if (USE_KB) q.readOnly = true;
-    $('ver').textContent = 'v1.0.4';
+    $('ver').textContent = 'v1.0.5';
     var lv = document.createElement('div'); lv.className = 'ver-login'; lv.textContent = $('ver').textContent; $('login').appendChild(lv);
     // Rueda del Magic Remote / ratón: mueve el foco de la lista bajo el puntero (3 filas por paso).
     [['cats', cats], ['items', items]].forEach(function (p) {
