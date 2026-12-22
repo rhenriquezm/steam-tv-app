@@ -58,6 +58,7 @@
     this.el = el; this.data = []; this.focus = 0; this.active = false; this.label = String;
     this.sp = document.createElement('div'); this.sp.style.width = '1px';
     el.appendChild(this.sp);
+    this.th = document.createElement('div'); this.th.className = 'thumb'; el.appendChild(this.th); this.thk = '';
     this.pool = [];
     this.mark = -1;
     this.relayout();
@@ -93,6 +94,15 @@
   };
   VList.prototype.draw = function () {
     var first = Math.floor(this.el.scrollTop / ROW), n = this.data.length;
+    // Indicador de posición (barra fina a la derecha): solo toca el DOM si cambia
+    var ch = this.el.clientHeight, st = this.el.scrollTop, tot = n * ROW, key;
+    if (tot <= ch + 1) key = 'x';
+    else { var th = Math.max(ROW, Math.round(ch * ch / tot)); key = th + '|' + Math.round(st + st / (tot - ch) * (ch - th)); }
+    if (key !== this.thk) {
+      this.thk = key;
+      if (key === 'x') this.th.style.display = 'none';
+      else { var kv = key.split('|'); this.th.style.display = 'block'; this.th.style.height = kv[0] + 'px'; this.th.style.top = kv[1] + 'px'; }
+    }
     var P = this.pool.length;
     for (var k = 0; k < P; k++) {
       var i = first + k, r = this.pool[i % P];
@@ -175,7 +185,7 @@
   function buildTabs() {
     var h = $('tabs'); h.innerHTML = '';
     TABS.forEach(function (t, i) {
-      var d = document.createElement('div'); d.className = 'tab';
+      var d = document.createElement('div'); d.className = 'tab' + (t.id === 'out' ? ' out' : '');
       d.innerHTML = '<svg viewBox="0 0 24 24"><path d="' + TAB_ICONS[t.id] + '"/></svg><span></span>';
       d.lastChild.textContent = t.t; t.el = d; h.appendChild(d);
       d.addEventListener('click', function () { if (screen !== 'main') return; openTab(i); if (t.id !== 'out') setZone('cats'); });
@@ -184,7 +194,7 @@
   }
   function paintTabs() {
     TABS.forEach(function (t, i) {
-      t.el.className = 'tab' + (i === tabIdx ? ' on' : '') + (zone === 'tabs' && i === tabIdx ? ' focus' : '');
+      t.el.className = 'tab' + (t.id === 'out' ? ' out' : '') + (i === tabIdx ? ' on' : '') + (zone === 'tabs' && i === tabIdx ? ' focus' : '');
     });
   }
   function setZone(z) {
@@ -203,11 +213,15 @@
       K('OK') + 'abrir' + K('●', 'red') + 'favorito' + K('●', 'yellow') + 'buscar' + K('CH±') + 'saltar página' + K('←') + 'menú superior';
   }
 
+  var outArm = 0;
   function openTab(i) {
     tabIdx = i; stack = []; paintTabs();
     searching = false; q.value = ''; q.placeholder = 'Buscar en ' + TABS[i].t.toLowerCase();
     var t = TABS[i];
-    if (t.id === 'out') { logout(); return; }
+    if (t.id === 'out') {                         // cerrar sesión pide confirmación (segundo OK en 2,5 s)
+      if (!(outArm && Date.now() - outArm < 2500)) { outArm = Date.now(); status('Pulsa OK otra vez para cerrar sesión'); return; }
+      outArm = 0; logout(); return;
+    }
     items.set([]); $('i-title').textContent = ''; $('i-sub').textContent = ''; $('i-epg').textContent = '';
     if (t.id === 'fav') {
       cats.set([{ category_id: 'f', category_name: 'Favoritos (' + favs.length + ')' }]);
@@ -296,7 +310,7 @@
       var out = [], seasons = Object.keys(d.episodes).sort(function (a, b) { return a - b; });
       seasons.forEach(function (s) {
         d.episodes[s].forEach(function (e) {
-          out.push({ kind: 'ep', id: e.id, ext: e.container_extension,
+          out.push({ kind: 'ep', id: e.id, ext: e.container_extension, ser: { kind: 'series', id: it.id, name: it.name },
             name: 'T' + s + ' E' + e.episode_num + ' · ' + (e.title || '') });
         });
       });
@@ -554,6 +568,7 @@
     show('player'); buildCtrls(); start();
   }
   function start() {
+    clearTimeout(sk.tmr); sk.tmr = 0;
     var it = pl.list[pl.idx]; pl.err = 0;
     $('spin').classList.remove('hidden');
     $('osd-title').textContent = it.name;
@@ -580,6 +595,7 @@
     tmrOsd = setTimeout(function () { if (!v.paused) $('osd').classList.add('hidden'); }, 5000);   // en pausa no se oculta
   }
   function stopPlayer() {
+    clearTimeout(sk.tmr); sk.tmr = 0;
     var it = pl && pl.list[pl.idx];
     if (it && it.kind !== 'live' && v.duration) savePos(it, v.currentTime, v.duration);
     clearInterval(wd); clearTimeout(tmrOsd);
@@ -602,6 +618,7 @@
     $('bar').addEventListener('click', function (ev) {
       ev.stopPropagation();
       if (!pl || !v.duration || !isFinite(v.duration)) return;
+      clearTimeout(sk.tmr); sk.tmr = 0;
       v.currentTime = v.duration * (ev.offsetX / this.clientWidth); osd();
     });
     v.addEventListener('waiting', function () { $('spin').classList.remove('hidden'); });
@@ -617,6 +634,7 @@
     v.addEventListener('timeupdate', function () {
       var it = pl && pl.list[pl.idx];
       if (!it || it.kind === 'live' || !v.duration) return;
+      if (sk.tmr) return;
       var pct = (v.currentTime / v.duration * 100) + '%';
       $('bar-fill').style.width = pct; $('bar-knob').style.left = pct;
       if (!$('osd').classList.contains('hidden')) updateTimes();
@@ -639,9 +657,29 @@
   /* ---- Controles en pantalla ---- */
   var ctrls = [], ctrlIdx = 0;
   function osdOn() { return !$('osd').classList.contains('hidden'); }
+  // Salto acumulativo: pulsaciones seguidas en la misma dirección suman y aceleran (x1, x3, x6);
+  // se muestra el destino en la barra y se aplica al soltar (0,6 s sin pulsar).
+  var sk = { tgt: null, delta: 0, n: 0, dir: 0, tmr: 0 };
+  function seekPaint() {
+    var pct = (sk.tgt / v.duration * 100) + '%';
+    $('bar-fill').style.width = pct; $('bar-knob').style.left = pct;
+    $('t-cur').textContent = fmt(sk.tgt);
+  }
   function seek(d) {
     if (!v.duration || !isFinite(v.duration)) return;
-    v.currentTime = Math.max(0, Math.min(v.duration - 1, v.currentTime + d)); osd();
+    var dir = d < 0 ? -1 : 1;
+    if (!sk.tmr || dir !== sk.dir) { sk.tgt = v.currentTime; sk.delta = 0; sk.n = 0; }
+    sk.dir = dir; sk.n++;
+    var step = Math.abs(d) * (sk.n < 4 ? 1 : sk.n < 8 ? 3 : 6);
+    var t = Math.max(0, Math.min(v.duration - 1, sk.tgt + dir * step));
+    sk.delta += t - sk.tgt; sk.tgt = t;
+    clearTimeout(sk.tmr);
+    sk.tmr = setTimeout(function () {
+      sk.tmr = 0; if (pl) v.currentTime = sk.tgt; osd();
+    }, 600);
+    var a = Math.round(Math.abs(sk.delta)), tx = a >= 60 ? fmt(a) : a + ' s';
+    toast((sk.delta < 0 ? '◀◀ −' : '▶▶ +') + tx + '  ·  ' + fmt(sk.tgt));
+    osd(); seekPaint();
   }
   function togglePlay() { if (v.paused) { var p = v.play(); if (p && p.catch) p.catch(function () {}); } else v.pause(); osd(); }
   var rates = [1, 1.25, 1.5, 2, 0.75], rateI = 0, fitI = 0, tmrToast, tmrNum;
@@ -711,11 +749,16 @@
   };
   function icn(k) {
     if (k.indexOf('txt:') === 0) return '<b>' + k.slice(4) + '</b>';
-    return '<svg viewBox="0 0 24 24"><path d="' + ICONS[k] + '"/></svg>';
+    // 'last' (recargar/último canal): el aro está centrado en y=13 y la punta de flecha sube hasta y=1;
+    // se sube 1 unidad para que el aro (lo que el ojo toma como centro) quede en y=12
+    return '<svg viewBox="0 0 24 24"><path d="' + ICONS[k] + '"' + (k === 'last' ? ' transform="translate(0 -1)"' : '') + '/></svg>';
   }
   function buildCtrls(keep) {
     var it = pl.list[pl.idx], list = [], multi = pl.list.length > 1, old = ctrlIdx, live = it.kind === 'live';
     function C(g, i, t, f, o) { var c = { g: g, i: i, t: t, f: f }; if (o) for (var k in o) c[k] = o[k]; list.push(c); }
+    // Salida: grupo aparte, en el extremo izquierdo (lejos de los controles de reproducción)
+    C('l', 'back', 'Volver', stopPlayer, { exit: 1 });
+    C('l', 'home', 'Menú principal', function () { stopPlayer(); setZone('tabs'); }, { exit: 1 });
     if (live) {
       C('c', 'prev', 'Canal anterior', function () { jump(pl.idx - 1); });
       if (pl.last !== undefined) C('c', 'last', 'Último canal', function () { jump(pl.last); });
@@ -728,6 +771,9 @@
       C('c', function () { return v.paused ? 'play' : 'pause'; }, function () { return v.paused ? 'Reproducir' : 'Pausa'; }, togglePlay, { main: 1 });
       C('c', 'ff', 'Adelantar 10 s', function () { seek(10); });
       if (it.kind === 'ep' && multi) C('c', 'next', 'Episodio siguiente', function () { jump(pl.idx + 1); });
+      var fv = it.kind === 'ep' ? it.ser : it;
+      if (fv) C('r', 'star', function () { return favIdx(fv) >= 0 ? 'Quitar de favoritos' : 'Añadir ' + (it.kind === 'ep' ? 'serie ' : '') + 'a favoritos'; },
+        function () { toggleFav(fv); toast(favIdx(fv) >= 0 ? 'Añadido a favoritos' : 'Quitado de favoritos'); }, { on: function () { return favIdx(fv) >= 0; } });
       C('r', function () { return 'txt:' + rates[rateI] + 'x'; }, 'Velocidad', function () {
         rateI = (rateI + 1) % rates.length; v.playbackRate = v.defaultPlaybackRate = rates[rateI]; toast('Velocidad ' + rates[rateI] + 'x'); });
     }
@@ -737,16 +783,15 @@
     if (subs().length) C('r', 'cc', 'Subtítulos', cycleSubs);
     C('r', function () { return v.muted ? 'mute' : 'vol'; }, function () { return v.muted ? 'Activar sonido' : 'Silenciar'; },
       function () { v.muted = !v.muted; toast(v.muted ? 'Silenciado' : 'Sonido activado'); });
-    C('r', 'home', 'Menú principal', function () { stopPlayer(); setZone('tabs'); });
-    C('r', 'back', 'Volver', stopPlayer);
     ctrls = list; ctrlIdx = 0;
     if (keep) ctrlIdx = Math.min(old, list.length - 1);
-    else for (var i = 0; i < list.length; i++) if (list[i].main) ctrlIdx = i;
-    $('cc').innerHTML = ''; $('cr').innerHTML = '';
+    else { for (var i = list.length - 1; i >= 0; i--) if (list[i].g === 'c') ctrlIdx = i;
+      for (var i2 = 0; i2 < list.length; i2++) if (list[i2].main) ctrlIdx = i2; }
+    $('cl').innerHTML = ''; $('cc').innerHTML = ''; $('cr').innerHTML = '';
     list.forEach(function (c, i) {
       var d = document.createElement('div'); c.el = d;
       d.addEventListener('click', function (ev) { ev.stopPropagation(); ctrlIdx = i; c.f(); if (pl) { refreshCtrls(); osd(); } });
-      $(c.g === 'c' ? 'cc' : 'cr').appendChild(d);
+      $(c.g === 'c' ? 'cc' : c.g === 'l' ? 'cl' : 'cr').appendChild(d);
     });
     refreshCtrls();
   }
@@ -754,7 +799,7 @@
     for (var i = 0; i < ctrls.length; i++) {
       var c = ctrls[i], ic = typeof c.i === 'function' ? c.i() : c.i, t = typeof c.t === 'function' ? c.t() : c.t, key = ic + '|' + t;
       if (c._k !== key) { c._k = key; c.el.innerHTML = icn(ic) + '<span class="lb">' + t + '</span>'; }
-      c.el.className = 'cbtn' + (c.main ? ' main' : '') + (c.on && c.on() ? ' on' : '') + (i === ctrlIdx ? ' focus' : '');
+      c.el.className = 'cbtn' + (c.main ? ' main' : '') + (c.exit ? ' exit' : '') + (c.on && c.on() ? ' on' : '') + (i === ctrlIdx ? ' focus' : '');
     }
     var big = $('bigplay'), paused = v.paused && pl && pl.list[pl.idx].kind !== 'live';
     big.classList.toggle('hidden', !paused);
@@ -762,7 +807,7 @@
   }
   function updateTimes() {
     if (!v.duration || !isFinite(v.duration)) return;
-    $('t-cur').textContent = fmt(v.currentTime); $('t-end').textContent = fmt(v.duration);
+    $('t-cur').textContent = fmt(sk.tmr ? sk.tgt : v.currentTime); $('t-end').textContent = fmt(v.duration);
   }
   function clock() { var d = new Date(), m = d.getMinutes(); $('osd-clock').textContent = d.getHours() + ':' + (m < 10 ? '0' : '') + m; }
 
@@ -796,7 +841,11 @@
     }
     if (k === KEY.LEFT) { if (ctrlIdx > 0) ctrlIdx--; refreshCtrls(); osd(); }
     else if (k === KEY.RIGHT) { if (ctrlIdx < ctrls.length - 1) ctrlIdx++; refreshCtrls(); osd(); }
-    else if (k === KEY.OK) { ctrls[ctrlIdx].f(); if (pl) { refreshCtrls(); osd(); } }
+    else if (k === KEY.OK) {
+      var cb = ctrls[ctrlIdx];
+      if (cb.exit && !(cb._arm && Date.now() - cb._arm < 2500)) { cb._arm = Date.now(); toast('Pulsa OK otra vez para salir'); osd(); return; }
+      cb._arm = 0; cb.f(); if (pl) { refreshCtrls(); osd(); }
+    }
   }
 
   /* ---------------- Login ---------------- */
@@ -840,7 +889,7 @@
     else s = Math.max(0.6, Math.min(1, w / 640)) * 0.9;
     s = Math.max(0.45, s);
     document.documentElement.style.fontSize = (10 * s) + 'px';
-    ROW = Math.round(6.4 * 10 * s);
+    ROW = Math.round(6 * 10 * s);
     if (cats) { cats.relayout(); items.relayout(); }
   }
   var tmrFit;
@@ -886,7 +935,7 @@
   window.addEventListener('load', function () {
     cats = new VList($('cats')); items = new VList($('items')); fit();
     q = $('q'); if (USE_KB) q.readOnly = true;
-    $('ver').textContent = 'v1.0.5';
+    $('ver').textContent = 'v1.0.18';
     var lv = document.createElement('div'); lv.className = 'ver-login'; lv.textContent = $('ver').textContent; $('login').appendChild(lv);
     // Rueda del Magic Remote / ratón: mueve el foco de la lista bajo el puntero (3 filas por paso).
     [['cats', cats], ['items', items]].forEach(function (p) {
