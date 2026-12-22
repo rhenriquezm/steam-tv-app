@@ -230,3 +230,7 @@ html,body{width:100%;height:100%;overflow:hidden;background:#0c0f16;color:#e9ecf
 .k:first-child{margin-left:0}
 .k.red{background:#2e171d;border-color:#5a2a33;color:#ff6b6f}
 .k.yellow{background:#2d2713;border-color:#5a4d22;color:#ffcc33}
+
+/* anillo de foco de los botones del reproductor: `outline` no sigue el border-radius en el Chromium de webOS 6
+   (se veía un cuadrado blanco); box-shadow sin desenfoque sí lo sigue y es igual de barato */
+.cbtn.focus{outline:none;box-shadow:0 0 0 .2rem #080a10,0 0 0 .6rem #fff}
