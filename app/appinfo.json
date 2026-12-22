@@ -1,14 +1,17 @@
 {
   "id": "com.lite.iptvplayer",
-  "version": "1.0.0",
+  "version": "1.0.4",
   "vendor": "Lite",
   "type": "web",
   "main": "index.html",
-  "title": "Te paseo Stream",
+  "title": "Alme TV Stream",
   "icon": "icon.png",
   "largeIcon": "largeIcon.png",
-  "bgColor": "#000000",
+  "bgColor": "#0c0f16",
+  "bgImage": "bg.png",
+  "splashBackground": "bg.png",
   "resolution": "1920x1080",
   "disallowScrollingInMainFrame": true,
-  "requiredACG": []
+  "requiredACG": [],
+  "disableBackHistoryAPI": true
 }

@@ -144,3 +144,27 @@ html,body{width:100%;height:100%;overflow:hidden;background:#0c0f16;color:#e9ecf
 .k:first-child{margin-left:0}
 .k.red{background:#3a1c22;color:#ff5a5f}
 .k.yellow{background:#3a331a;color:#ffcc33}
+
+/* ---------- teclado en pantalla propio (TV) ---------- */
+#kb{display:none}
+#info.kbmode{padding:3rem 2.4rem}
+#info.kbmode > :not(#kb){display:none}
+#info.kbmode #kb{display:block}
+#kb-text{font-size:3rem;min-height:5.2rem;padding:.8rem 1.8rem;background:#0c0f16;border:.2rem solid #232a3b;
+  border-radius:1.2rem;margin-bottom:2rem;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:3.6rem}
+#kb-text.ph{color:#566079}
+.kr{display:flex;margin-bottom:.8rem}
+.key{flex:1;margin-right:.8rem;height:5.6rem;display:flex;align-items:center;justify-content:center;
+  background:#1d2434;color:#dfe5f2;border-radius:1rem;font-size:2.6rem;cursor:pointer}
+.key:last-child{margin-right:0}
+.key.w2{flex:2}.key.w3{flex:3}.key.w4{flex:4}
+.key.sp{font-size:2.2rem}
+.key.focus{background:#3b82f6;color:#fff}
+
+#ver{position:absolute;right:3rem;bottom:0;height:5.2rem;line-height:5.2rem;font-size:1.9rem;color:#566079}
+.ver-login{position:absolute;right:3rem;bottom:2rem;font-size:2rem;color:#566079}
+
+/* logo moderno: degradado estático (solo se pinta una vez) */
+.logo{background:linear-gradient(135deg,#6366f1 0%,#3b82f6 55%,#22d3ee 100%);border-radius:2.2rem}
+.logo.sm{border-radius:1.4rem}
+.logo svg{filter:none}

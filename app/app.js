@@ -1,4 +1,4 @@
-/* Te paseo Stream - reproductor IPTV (API Xtream Codes) para LG webOS.
+/* Alme TV Stream - reproductor IPTV (API Xtream Codes) para LG webOS.
  * Reglas de rendimiento:
  *  - Sin frameworks, sin hls.js: <video> nativo de webOS (decodificación por hardware).
  *  - Solo se descarga la lista de la categoría abierta (nunca el catálogo completo).
@@ -106,6 +106,9 @@
       if (r._c !== cls) { r._c = cls; r.className = cls; }
     }
   };
+  VList.prototype.setKeep = function (data) {        // actualiza datos sin mover el foco ni el scroll
+    this.data = data; this.sp.style.height = (data.length * ROW) + 'px'; this.draw();
+  };
   VList.prototype.move = function (d) {
     var f = Math.max(0, Math.min(this.data.length - 1, this.focus + d));
     if (f === this.focus) return false;
@@ -186,12 +189,16 @@
   }
   function setZone(z) {
     zone = z; cats.active = z === 'cats'; items.active = z === 'items';
+    $('info').className = z === 'kb' ? 'kbmode' : '';
+    if (z === 'kb') { buildKb(); kbText(); paintKb(); }
     cats.draw(); items.draw(); paintTabs(); hint();
-    if (z === 'search') q.focus(); else if (document.activeElement === q) q.blur();
+    if (z === 'search') q.focus(); else if (document.activeElement === q) q.blur();   // en 'kb' el campo no toma el foco
   }
   function status(s) { $('status').textContent = s; }
   function hint() {
     function K(t, c) { return '<span class="k ' + (c || '') + '">' + t + '</span>'; }
+    if (zone === 'kb') { $('status').innerHTML = K('OK') + 'escribir tecla' + K('1-9') + 'números' + K('CH±') + 'ver resultados' + K('ATRÁS') + 'cerrar teclado'; return; }
+    if (zone === 'search') { $('status').innerHTML = K('OK') + 'escribir' + K('↓') + 'ver resultados' + K('ATRÁS') + 'menú'; return; }
     $('status').innerHTML = stack.length ? K('OK') + 'reproducir' + K('ATRÁS') + 'volver a la serie' :
       K('OK') + 'abrir' + K('●', 'red') + 'favorito' + K('●', 'yellow') + 'buscar' + K('CH±') + 'saltar página' + K('←') + 'menú superior';
   }
@@ -320,52 +327,179 @@
   }
 
   /* ---------------- Búsqueda por sección ---------------- */
-  var q, tmrQ, sidx = {}, searching = false;
+  // Busca categoría por categoría (3 en paralelo) y publica resultados a medida que llegan.
+  // Nunca descarga el catálogo completo de una vez: evita agotar la memoria de la TV.
+  var q, tmrQ, sidx = {}, searching = false, searchTok = 0;
+  var IS_TV = /web0s|webos|netcast/i.test(navigator.userAgent) || typeof window.PalmSystem !== 'undefined' || typeof window.webOSSystem !== 'undefined';
+  // Teclado propio en la TV (o con ?kb=1 para probarlo en el navegador): no depende del teclado nativo de LG.
+  var USE_KB = IS_TV || /[?&]kb=1/.test((window.location && window.location.search) || '');
   function norm(s) {
     s = String(s).toLowerCase();
-    return s.normalize ? s.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : s;
+    return (s.normalize && /[^\x00-\x7f]/.test(s)) ? s.normalize('NFD').replace(/[\u0300-\u036f]/g, '') : s;
   }
-  // Índice del catálogo completo de la sección: se descarga una sola vez y solo al buscar.
-  function getIndex(t, cb) {
-    if (t.id === 'fav') { cb(favs.map(function (f) { return { it: f, n: norm(f.name) }; })); return; }
-    var k = t.id; if (sidx[k]) { cb(sidx[k]); return; }
-    status('Indexando ' + t.t + '… (solo la primera vez, puede tardar)');
-    api({ action: t.list }, function (err, d) {
-      if (err || !d) { status(err || 'Error al indexar'); return; }
-      var a = new Array(d.length);
-      for (var i = 0; i < d.length; i++) {
-        var s = d[i], nm = s.name || '';
-        a[i] = { it: { kind: t.kind, id: s.stream_id || s.series_id, name: nm, ext: s.container_extension }, n: norm(nm) };
-      }
-      sidx[k] = a; cb(a);
-    });
+  var pendingCat = {};
+  // Pide una categoría con un reintento y fusiona peticiones repetidas. cb(lista, error|null).
+  function getCat(t, c, cb) {
+    var k = t.id + ':' + c.category_id;
+    if (sidx[k]) { cb(sidx[k], null); return; }
+    if (mem[k]) {                                        // ya abierta antes: reutiliza
+      var m = mem[k].map(function (it) { return { it: it, n: norm(it.name) }; });
+      sidx[k] = m; cb(m, null); return;
+    }
+    if (pendingCat[k]) { pendingCat[k].push(cb); return; }
+    pendingCat[k] = [cb];
+    var tries = 0;
+    (function go() {
+      api({ action: t.list, category_id: c.category_id }, function (err, d) {
+        if ((err || !Array.isArray(d)) && tries++ < 1) { setTimeout(go, 1500); return; }
+        var a = [], e = null;
+        if (!err && Array.isArray(d)) {
+          a = new Array(d.length);
+          for (var i = 0; i < d.length; i++) {
+            var s = d[i], nm = s.name || '';
+            a[i] = { it: { kind: t.kind, id: s.stream_id || s.series_id, name: nm, ext: s.container_extension }, n: norm(nm) };
+          }
+          sidx[k] = a;
+        } else e = err || 'respuesta inválida';
+        var cbs = pendingCat[k]; delete pendingCat[k];
+        cbs.forEach(function (f) { f(a, e); });
+      });
+    })();
   }
   function doSearch() {
-    var t = TABS[tabIdx], term = norm(q.value.trim());
+    var t = TABS[tabIdx], raw = q.value.trim(), term = norm(raw), tok = ++searchTok;
     if (!t.list && t.id !== 'fav') return;
     if (!term) {
       if (searching) { searching = false; if (t.id === 'fav') openTab(tabIdx); else loadItems(); }
       return;
     }
     searching = true; stack = []; loadTok++;
-    getIndex(t, function (idx) {
-      if (!searching || norm(q.value.trim()) !== term) return;      // el usuario siguió escribiendo
-      var toks = term.split(/\s+/), out = [], total = 0;
-      for (var i = 0; i < idx.length; i++) {
-        var ok = true;
-        for (var j = 0; j < toks.length; j++) if (idx[i].n.indexOf(toks[j]) < 0) { ok = false; break; }
-        if (ok) { total++; if (out.length < 1000) out.push(idx[i].it); }
+    var toks = term.split(/\s+/), out = [], total = 0, first = true;
+    function match(n) { for (var j = 0; j < toks.length; j++) if (n.indexOf(toks[j]) < 0) return false; return true; }
+    function sub(done, all) {
+      return 'Resultados de "' + raw + '"' + (total > out.length ? ' (primeros ' + out.length + ' de ' + total + ')' : '') +
+        (done < all ? ' · buscando ' + done + '/' + all : '');
+    }
+    function publish(done, all) {
+      if (first) { first = false; showItems(out.slice(), sub(done, all)); }
+      else {
+        items.setKeep(out.slice());
+        $('i-sub').textContent = sub(done, all) + ' · ' + out.length + ' elementos';
       }
-      showItems(out, 'Resultados de "' + q.value.trim() + '"' + (total > out.length ? ' (primeros ' + out.length + ' de ' + total + ')' : ''));
-      if (!out.length) status('Sin resultados para "' + q.value.trim() + '"');
+    }
+    if (t.id === 'fav') {
+      favs.forEach(function (f) { if (match(norm(f.name))) { total++; out.push(f); } });
+      publish(1, 1); if (!total) status('Sin resultados para "' + raw + '"'); return;
+    }
+    var cs = cats.data.slice(), nxt = 0, active = 0, done = 0, lastPub = 0, fails = 0, lastErr = '';
+    if (!cs.length) { status('Sin categorías donde buscar'); return; }
+    function pump() {
+      while (tok === searchTok && active < 3 && nxt < cs.length) {
+        active++;
+        (function (c) {
+          getCat(t, c, function (arr, err) {
+            active--; done++;
+            if (err) { fails++; lastErr = err; }
+            if (tok !== searchTok) return;
+            for (var i = 0; i < arr.length; i++) if (match(arr[i].n)) { total++; if (out.length < 1000) out.push(arr[i].it); }
+            var now = Date.now();
+            if (done === cs.length || now - lastPub > 700) { lastPub = now; publish(done, cs.length); }
+            if (done < cs.length) {
+              status('Buscando… ' + done + '/' + cs.length + ' categorías · ' + total + ' resultados' + (fails ? ' · ' + fails + ' sin respuesta (' + lastErr + ')' : ''));
+              pump();
+            } else {
+              hint();
+              if (fails && !total) status('No se pudo buscar: ' + fails + ' de ' + cs.length + ' categorías no respondieron (' + lastErr + '). Reintenta en unos segundos.');
+              else if (fails) status(total + ' resultados, pero ' + fails + ' categorías no respondieron (' + lastErr + ')');
+              else if (!total) status('Sin resultados para "' + raw + '"');
+            }
+          });
+        })(cs[nxt++]);
+      }
+    }
+    status('Buscando…'); pump();
+  }
+  /* ---- Teclado en pantalla propio ---- */
+  var KB_ROWS = [], kbR = 0, kbC = 0, kbPrevEl = null, kbBuilt = false;
+  function buildKb() {
+    if (kbBuilt) return; kbBuilt = true;
+    var spec = [
+      '1234567890'.split('').map(function (c) { return { t: c, a: 'ch' }; }),
+      'qwertyuiop'.split('').map(function (c) { return { t: c, a: 'ch' }; }),
+      'asdfghjklñ'.split('').map(function (c) { return { t: c, a: 'ch' }; }),
+      'zxcvbnm.-_'.split('').map(function (c) { return { t: c, a: 'ch' }; }),
+      [{ t: 'Espacio', a: 'space', w: 4 }, { t: 'Borrar', a: 'del', w: 3 }, { t: 'Limpiar', a: 'clr', w: 2 }, { t: 'Listo', a: 'ok', w: 2 }]
+    ];
+    var box = $('kb'); box.innerHTML = '<div id="kb-text" class="ph"></div>';
+    spec.forEach(function (row, ri) {
+      var re = document.createElement('div'); re.className = 'kr';
+      row.forEach(function (k, ci) {
+        var d = document.createElement('div'); d.className = 'key' + (k.w ? ' w' + k.w + ' sp' : ''); d.textContent = k.t; k.el = d;
+        d.addEventListener('click', function () { kbR = ri; kbC = ci; paintKb(); kbPress(k); });
+        re.appendChild(d);
+      });
+      box.appendChild(re);
     });
+    KB_ROWS = spec;
+  }
+  function paintKb() {
+    var el = KB_ROWS[kbR][kbC].el;
+    if (kbPrevEl && kbPrevEl !== el) kbPrevEl.className = kbPrevEl.className.replace(' focus', '');
+    if (el.className.indexOf(' focus') < 0) el.className += ' focus';
+    kbPrevEl = el;
+  }
+  function kbText() {
+    var t = $('kb-text'); if (!t) return;
+    t.textContent = q.value || 'Escribe para buscar…'; t.className = q.value ? '' : 'ph';
+  }
+  function kbPress(k) {
+    if (k.a === 'ch') q.value += k.t;
+    else if (k.a === 'space') { if (q.value && q.value.slice(-1) !== ' ') q.value += ' '; }
+    else if (k.a === 'del') q.value = q.value.slice(0, -1);
+    else if (k.a === 'clr') q.value = '';
+    else if (k.a === 'ok') { setZone(items.data.length ? 'items' : 'cats'); return; }
+    kbText(); pollQ(true);
+  }
+  var KB_W = [4, 3, 2, 2];
+  function kbKey(e) {
+    var k = e.keyCode, row = KB_ROWS[kbR], last = KB_ROWS.length - 1;
+    function spanIdx(c) { var cum = 0; for (var i = 0; i < KB_W.length; i++) { cum += KB_W[i]; if (c < cum) return i; } return KB_W.length - 1; }
+    function spanStart(i) { var s = 0; for (var j = 0; j < i; j++) s += KB_W[j]; return s; }
+    if (k === KEY.LEFT) { if (kbC > 0) kbC--; }
+    else if (k === KEY.RIGHT) { if (kbC < row.length - 1) kbC++; }
+    else if (k === KEY.UP) {
+      if (kbR === 0) { setZone('tabs'); return; }
+      kbC = kbR === last ? Math.min(spanStart(kbC), KB_ROWS[kbR - 1].length - 1) : Math.min(kbC, KB_ROWS[kbR - 1].length - 1); kbR--;
+    }
+    else if (k === KEY.DOWN) {
+      if (kbR < last) { kbC = kbR + 1 === last ? spanIdx(kbC) : Math.min(kbC, KB_ROWS[kbR + 1].length - 1); kbR++; }
+    }
+    else if (k === KEY.OK) { kbPress(row[kbC]); return; }
+    else if (k >= 48 && k <= 57) { q.value += String(k - 48); kbText(); pollQ(true); return; }
+    else if (k === KEY.BACK || k === KEY.ESC || k === KEY.TZ_BACK) { setZone('search'); return; }
+    else if (k === KEY.CHDN || k === KEY.CHUP) { setZone(items.data.length ? 'items' : 'cats'); return; }
+    paintKb();
+  }
+  function goSearch() { setZone(USE_KB ? 'kb' : 'search'); }
+  var lastQ = '';
+  function runSearch() {
+    try { doSearch(); } catch (err) { status('Error en la búsqueda: ' + (err && err.message)); }
+  }
+  function pollQ(force) {
+    if (!q || (!force && zone !== 'search' && document.activeElement !== q)) return;
+    if (q.value !== lastQ) {
+      lastQ = q.value; clearTimeout(tmrQ);
+      tmrQ = setTimeout(runSearch, 200);
+    }
   }
   function searchKey(e) {
     var k = e.keyCode;
     if (k === KEY.DOWN) { e.preventDefault(); setZone(items.data.length ? 'items' : 'cats'); }
     else if (k === KEY.UP) { e.preventDefault(); setZone('tabs'); }
-    else if (k === KEY.OK) { e.preventDefault(); clearTimeout(tmrQ); goItems = true; doSearch(); if (!q.value.trim()) goItems = false; }
     else if (k === KEY.BACK || k === KEY.ESC || k === KEY.TZ_BACK) { e.preventDefault(); setZone('tabs'); }
+    else if (k === KEY.OK && USE_KB) { e.preventDefault(); setZone('kb'); }
+    else if (k === KEY.OK && !IS_TV) { e.preventDefault(); clearTimeout(tmrQ); goItems = true; runSearch(); }
+    // En la TV, OK NO se intercepta: es la tecla que abre el teclado en pantalla.
   }
 
   var tmrTab;
@@ -377,11 +511,11 @@
 
   function mainKey(e) {
     var k = e.keyCode, isBack = k === KEY.BACK || k === KEY.ESC || k === KEY.TZ_BACK || k === KEY.BS;
-    if (k === KEY.YELLOW) { setZone('search'); return; }
+    if (k === KEY.YELLOW) { goSearch(); return; }
     if (zone === 'tabs') {
       if (k === KEY.LEFT && tabIdx > 0) { tabIdx--; paintTabs(); tabSoon(); }
       else if (k === KEY.RIGHT && tabIdx < TABS.length - 1) { tabIdx++; paintTabs(); tabSoon(); }
-      else if (k === KEY.RIGHT) setZone('search');
+      else if (k === KEY.RIGHT) goSearch();
       else if (k === KEY.OK) { clearTimeout(tmrTab); openTab(tabIdx); if (TABS[tabIdx].id !== 'out') setZone('cats'); }
       else if (k === KEY.DOWN) setZone('cats');
       else if (isBack) window.close();
@@ -390,8 +524,8 @@
     var L = zone === 'cats' ? cats : items;
     if (k === KEY.DOWN) { if (L.move(1)) after(); }
     else if (k === KEY.UP) { if (!L.move(-1)) setZone('tabs'); else after(); }
-    else if (k === KEY.CHDN) { if (L.move(12)) after(); }
-    else if (k === KEY.CHUP) { if (L.move(-12)) after(); }
+    else if (k === KEY.CHUP) { if (L.move(12)) after(); }       // CH+ : una página hacia abajo
+    else if (k === KEY.CHDN) { if (L.move(-12)) after(); }      // CH- : una página hacia arriba
     else if (k === KEY.RIGHT) { if (zone === 'cats' && items.data.length) setZone('items'); }
     else if (k === KEY.LEFT) { if (zone === 'items') setZone('cats'); else setZone('tabs'); }
     else if (k === KEY.OK) {
@@ -529,10 +663,13 @@
     $('osd-q').textContent = quality();
     if (it.kind === 'live') $('osd-sub').textContent = '● EN VIVO';
   }
-  // Si pasan 6 s reproduciendo y el decodificador no produjo audio, avisa (típico de DTS/TrueHD en LG).
+  // Si pasan 6 s reproduciendo y el navegador no produjo audio, avisa (p. ej. AC3 en Chrome de escritorio).
   var tmrAud;
+  // Solo fiable en navegadores de escritorio: en la TV el audio lo decodifica el hardware y el
+  // contador siempre marca 0 (falso positivo), así que allí no se comprueba.
   function checkAudio() {
     clearTimeout(tmrAud);
+    if (IS_TV) return;
     tmrAud = setTimeout(function () {
       if (!pl || v.paused || v.muted || v.currentTime < 3) return;
       if (v.webkitAudioDecodedByteCount === 0) {
@@ -648,8 +785,8 @@
     if (k === KEY.PLAY || k === KEY.PAUSE) { togglePlay(); return; }
     if (k === KEY.FF) { if (live) osd(); else seek(30); return; }
     if (k === KEY.RW) { if (live) osd(); else seek(-30); return; }
-    if (k === KEY.CHUP) { if (live || it.kind === 'ep') zap(-1); return; }
-    if (k === KEY.CHDN) { if (live || it.kind === 'ep') zap(1); return; }
+    if (k === KEY.CHUP) { if (live || it.kind === 'ep') zap(1); return; }     // CH+ : siguiente canal
+    if (k === KEY.CHDN) { if (live || it.kind === 'ep') zap(-1); return; }    // CH- : canal anterior
     if (k === KEY.UP || k === KEY.DOWN) { if (live || it.kind === 'ep') zap(k === KEY.UP ? -1 : 1); else osd(); return; }
     if (!vis) {                       // menú oculto: muéstralo; izq/der buscan directo en películas
       if (!live && k === KEY.LEFT) seek(-10);
@@ -682,8 +819,9 @@
   }
   var loginOrder = ['f-server', 'f-user', 'f-pass', 'f-go'];
   function loginKey(e) {
+    if (e.keyCode === KEY.BACK) { e.preventDefault(); window.close(); return; }   // Atrás en el login = salir
     var cur = document.activeElement ? document.activeElement.id : '', i = loginOrder.indexOf(cur);
-    if (e.keyCode === KEY.DOWN || (e.keyCode === KEY.OK && cur !== 'f-go')) {
+    if (e.keyCode === KEY.DOWN || (e.keyCode === KEY.OK && cur !== 'f-go' && !IS_TV)) {
       e.preventDefault(); $(loginOrder[Math.min(loginOrder.length - 1, i + 1)]).focus();
     } else if (e.keyCode === KEY.UP) {
       e.preventDefault(); $(loginOrder[Math.max(0, i - 1)]).focus();
@@ -710,21 +848,68 @@
   fit();
 
   /* ---------------- Arranque ---------------- */
-  function onKey(e) {
+  // Botón Atrás (461): lo gestiona la app. La plataforma no debe retroceder en el historial ni cerrar la app.
+  var lastBack = 0;
+  function onKey(e0) {
+    var e = e0;
+    // Los mandos LG (webOS) envían 33/34 para CH+/CH-; otras plataformas 427/428. Se aceptan ambos.
+    if (e0.keyCode === 33 || e0.keyCode === 34) {
+      e = { keyCode: e0.keyCode === 33 ? KEY.CHUP : KEY.CHDN, preventDefault: function () { e0.preventDefault(); } };
+    }
+    if (e.keyCode === KEY.BACK) lastBack = Date.now();
     if (screen === 'login') { loginKey(e); return; }
+    if (screen === 'main' && zone === 'kb') { e.preventDefault(); kbKey(e); return; }
     if (screen === 'main' && zone === 'search') { searchKey(e); return; }   // el input necesita las teclas de texto
     e.preventDefault();
     if (screen === 'player') playerKey(e); else mainKey(e);
   }
   document.addEventListener('keydown', onKey);
+  document.addEventListener('keyup', function (e) {
+    if (e.keyCode === KEY.BACK) { e.preventDefault(); e.stopPropagation(); }
+  });
+  // Respaldo: si webOS igualmente convierte el Atrás en navegación de historial, se vuelve a apilar un
+  // estado y se trata como un Atrás normal de la app (sin duplicar el que ya manejó keydown).
+  try { history.pushState({ a: 1 }, '', window.location.href); } catch (err) {}
+  window.addEventListener('popstate', function () {
+    try { history.pushState({ a: 1 }, '', window.location.href); } catch (err) {}
+    if (Date.now() - lastBack < 500) return;
+    lastBack = Date.now();
+    if (!window.appBack()) window.close();
+  });
+  // true si la app gestionó el Atrás internamente; false = estamos en el inicio y se puede salir.
+  window.appBack = function () {
+    if (screen === 'login' || (screen === 'main' && zone === 'tabs')) return false;
+    onKey({ keyCode: KEY.BACK, preventDefault: function () {} });
+    return true;
+  };
 
   window.addEventListener('load', function () {
     cats = new VList($('cats')); items = new VList($('items')); fit();
-    q = $('q');
+    q = $('q'); if (USE_KB) q.readOnly = true;
+    $('ver').textContent = 'v1.0.4';
+    var lv = document.createElement('div'); lv.className = 'ver-login'; lv.textContent = $('ver').textContent; $('login').appendChild(lv);
+    // Rueda del Magic Remote / ratón: mueve el foco de la lista bajo el puntero (3 filas por paso).
+    [['cats', cats], ['items', items]].forEach(function (p) {
+      $(p[0]).addEventListener('wheel', function (e) {
+        if (screen !== 'main' || !e.deltaY) return;
+        e.preventDefault();
+        if (zone !== p[0]) { if (!p[1].data.length) return; setZone(p[0]); }
+        if (p[1].move(e.deltaY > 0 ? 3 : -3)) {
+          if (p[1] === cats) { if (TABS[tabIdx].list) loadItemsSoon(); } else updateInfo();
+        }
+      }, { passive: false });
+    });
     items.num = true; items.isFav = function (it) { return favIdx(it) >= 0; };
-    q.addEventListener('input', function () { clearTimeout(tmrQ); tmrQ = setTimeout(doSearch, 400); });
+    // El teclado en pantalla de la LG no siempre dispara 'input' al escribir: se escuchan varios
+    // eventos y además se revisa el contenido del campo cada 300 ms mientras se está en el buscador.
+    ['input', 'keyup', 'change', 'blur', 'compositionend'].forEach(function (ev) {
+      q.addEventListener(ev, function () { pollQ(true); });
+    });
+    setInterval(function () { pollQ(false); }, 300);
     q.addEventListener('focus', function () {            // clic/táctil directo en el buscador
-      if (zone !== 'search') { zone = 'search'; cats.active = items.active = false; cats.draw(); items.draw(); paintTabs(); }
+      if (zone === 'search' || zone === 'kb') return;
+      if (USE_KB) { setZone('kb'); return; }
+      zone = 'search'; cats.active = items.active = false; cats.draw(); items.draw(); paintTabs();
     });
     buildTabs(); initPlayer(); wireClicks();
     $('f-go').addEventListener('click', doLogin);
