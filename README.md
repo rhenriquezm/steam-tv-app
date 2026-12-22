@@ -1,4 +1,4 @@
-# Lite Stream
+# Te paseo Stream
 
 Reproductor IPTV ligero para LG webOS (probado como objetivo: webOS 6.5). Usa la API Xtream Codes.
 Sin frameworks: listas virtualizadas, carga por categoría y `<video>` nativo.

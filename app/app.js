@@ -1,4 +1,4 @@
-/* Lite Stream - reproductor IPTV (API Xtream Codes) para LG webOS.
+/* Te paseo Stream - reproductor IPTV (API Xtream Codes) para LG webOS.
  * Reglas de rendimiento:
  *  - Sin frameworks, sin hls.js: <video> nativo de webOS (decodificación por hardware).
  *  - Solo se descarga la lista de la categoría abierta (nunca el catálogo completo).
