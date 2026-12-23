@@ -629,8 +629,14 @@
         if (p && p < v.duration - 60) v.currentTime = p;
       }
       if (pl) { buildCtrls(true); showTag(); }
+      // Diagnóstico: cuántas pistas expone la TV (si subtítulos = 0 el botón CC no se muestra)
+      if (it && it.kind !== 'live') setTimeout(function () {
+        if (pl && pl.list[pl.idx] === it) toast('Pistas · audio: ' + arr(v.audioTracks).length + ' · subtítulos: ' + subs().length);
+      }, 2500);
     });
     v.addEventListener('resize', showTag);
+    // Las pistas de texto pueden detectarse después de loadedmetadata: se reconstruyen los botones al aparecer
+    try { if (v.textTracks && v.textTracks.addEventListener) v.textTracks.addEventListener('addtrack', function () { if (pl) buildCtrls(true); }); } catch (e) {}
     v.addEventListener('timeupdate', function () {
       var it = pl && pl.list[pl.idx];
       if (!it || it.kind === 'live' || !v.duration) return;
@@ -935,7 +941,7 @@
   window.addEventListener('load', function () {
     cats = new VList($('cats')); items = new VList($('items')); fit();
     q = $('q'); if (USE_KB) q.readOnly = true;
-    $('ver').textContent = 'v1.0.19';
+    $('ver').textContent = 'v1.0.20';
     var lv = document.createElement('div'); lv.className = 'ver-login'; lv.textContent = $('ver').textContent; $('login').appendChild(lv);
     // Rueda del Magic Remote / ratón: mueve el foco de la lista bajo el puntero (3 filas por paso).
     [['cats', cats], ['items', items]].forEach(function (p) {

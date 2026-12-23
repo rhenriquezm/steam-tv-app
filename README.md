@@ -76,3 +76,26 @@ Pasos sueltos:
   instalación falló.
 - Para renovar iconos o splash: `app/icon.png` (80×80), `app/largeIcon.png` (130×130) y `app/bg.png` (1920×1080).
 - `dist/` y `node_modules/` no se suben al repositorio (`.gitignore`).
+
+## Subtítulos
+La app **no descarga subtítulos externos**: solo usa los que vengan dentro del propio archivo de vídeo.
+
+- Al reproducir una película o episodio, si el navegador de la TV expone pistas de texto
+  (`video.textTracks`, de tipo `subtitles` o `captions`), aparece el botón **CC** en la barra de control.
+  Cada pulsación pasa a la siguiente pista y, tras la última, los desactiva; un aviso arriba muestra el nombre.
+- Si el archivo no trae pistas (o la TV no las expone), el botón **no aparece**. En directo no hay subtítulos.
+- La pista de **audio** se cambia aparte con el botón de la nota musical.
+
+### Qué se comprobó
+- La API Xtream de este proveedor (`get_vod_info`) devuelve solo `audio`, `video`, `bitrate` y `duration`:
+  **no incluye un campo `subtitles` ni URLs de subtítulos**, así que no hay nada que descargar de ahí.
+- Los archivos se sirven como MPEG-TS (`video/mp2t`) aunque la URL termine en `.mp4`. En TS los subtítulos
+  suelen ser DVB/teletexto (imagen) y el reproductor web no los expone: aunque existan, puede que no salgan.
+- No se verificó en la TV si una película concreta trae pistas; depende del archivo.
+
+### Si se quisieran subtítulos externos (no implementado)
+1. Obtener un `.srt`/`.vtt` de un servicio (p. ej. OpenSubtitles, requiere cuenta y clave de API) o de un
+   proveedor que los publique.
+2. Convertir SRT a WebVTT en el cliente y añadirlo con un `<track kind="subtitles" src="blob:…">`
+   o con `video.addTextTrack()`. Con eso el botón **CC** actual ya los listaría.
+3. Ajustar el desfase con teclas, porque los subtítulos externos rara vez coinciden con la versión del vídeo.
